@@ -3,13 +3,16 @@ package com.geobasinas.cartscan
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
+import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.RectF
 import androidx.camera.core.ImageProxy
+import androidx.core.graphics.createBitmap
 import com.googlecode.tesseract.android.TessBaseAPI
 import java.io.File
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 internal const val TARGET_WIDTH = 0.86f
 internal const val TARGET_HEIGHT = 0.32f
@@ -22,11 +25,138 @@ internal object LabelOcr {
             check(tess.init(context.filesDir.absolutePath, "ell+eng", TessBaseAPI.OEM_LSTM_ONLY)) {
                 "Could not initialize OCR"
             }
-            tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT)
+            val prepared = deskew(bitmap)
+            try {
+                val gray = LabelPixels.sharpen(grayscale(prepared), prepared.width, prepared.height)
+                val primary = read(tess, prepared, LabelPixels.threshold(gray, prepared.width, prepared.height),
+                    TessBaseAPI.PageSegMode.PSM_AUTO)
+                if (primary.priceCents != null && primary.name.isNotBlank()) return primary
+
+                val contrast = IntArray(gray.size) { i -> ((gray[i] - 128) * 5 / 4 + 128).coerceIn(0, 255) }
+                val fallback = read(tess, prepared, contrast, TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT)
+                if (fallback.priceCents != null && fallback.name.isNotBlank()) return fallback
+
+                if (primary.priceCents == null && fallback.priceCents == null) {
+                    val amount = readPriceRegion(tess, prepared)
+                    if (amount != null) {
+                        val upper = readNameRegion(tess, prepared)
+                        return ParsedLabel(upper.ifBlank { primary.name.ifBlank { fallback.name } }, amount)
+                    }
+                }
+                return when {
+                    primary.priceCents != null -> primary
+                    fallback.priceCents != null -> fallback
+                    primary.name.isNotBlank() -> primary
+                    else -> fallback
+                }
+            } finally {
+                if (prepared !== bitmap) prepared.recycle()
+            }
+        } finally {
+            tess.recycle()
+        }
+    }
+
+    private fun read(tess: TessBaseAPI, source: Bitmap, gray: IntArray, pageMode: Int): ParsedLabel {
+        val pixels = IntArray(gray.size) { Color.rgb(gray[it], gray[it], gray[it]) }
+        val bitmap = Bitmap.createBitmap(pixels, source.width, source.height, Bitmap.Config.ARGB_8888)
+        try {
+            tess.setPageSegMode(pageMode)
             tess.setImage(bitmap)
             return LabelParser.parse(tess.getUTF8Text().orEmpty())
         } finally {
-            tess.recycle()
+            bitmap.recycle()
+        }
+    }
+
+    private fun readPriceRegion(tess: TessBaseAPI, prepared: Bitmap): Int? {
+        val left = prepared.width / 3
+        val top = prepared.height * 11 / 20
+        val region = crop(prepared, left, top, prepared.width * 8 / 15, prepared.height / 5)
+        try {
+            val neutral = grayscale(region, neutralInk = true)
+            val sparse = read(tess, region, neutral, TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT)
+            if (sparse.priceCents != null) return sparse.priceCents
+
+            val fullMask = LabelPixels.threshold(grayscale(prepared, neutralInk = true), prepared.width, prepared.height)
+            val mask = IntArray(region.width * region.height)
+            for (y in 0 until region.height) {
+                val start = (top + y) * prepared.width + left
+                fullMask.copyInto(mask, y * region.width, start, start + region.width)
+            }
+            return read(tess, region, mask, TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK).priceCents
+        } finally {
+            region.recycle()
+        }
+    }
+
+    private fun readNameRegion(tess: TessBaseAPI, prepared: Bitmap): String {
+        val region = crop(prepared, prepared.width / 6, prepared.height / 4, prepared.width * 7 / 10, prepared.height / 4)
+        try {
+            return read(tess, region, grayscale(region, neutralInk = true), TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK).name
+        } finally {
+            region.recycle()
+        }
+    }
+
+    private fun crop(bitmap: Bitmap, x: Int, y: Int, width: Int, height: Int): Bitmap {
+        val w = width.coerceIn(1, bitmap.width - x)
+        val h = height.coerceIn(1, bitmap.height - y)
+        val region = Bitmap.createBitmap(bitmap, x, y, w, h)
+        return if (region === bitmap) bitmap.copy(Bitmap.Config.ARGB_8888, false) else region
+    }
+
+    private fun grayscale(bitmap: Bitmap, neutralInk: Boolean = false): IntArray {
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        for (i in pixels.indices) {
+            val red = Color.red(pixels[i])
+            val green = Color.green(pixels[i])
+            val blue = Color.blue(pixels[i])
+            val luminance = (red * 3 + green * 6 + blue) / 10
+            val darkest = minOf(red, green, blue)
+            pixels[i] = if (neutralInk) {
+                (luminance + 3 * (maxOf(red, green, blue) - darkest)).coerceAtMost(255)
+            } else {
+                (luminance + darkest) / 2
+            }
+        }
+        return pixels
+    }
+
+    private fun resized(bitmap: Bitmap, factor: Float): Bitmap = Bitmap.createScaledBitmap(
+        bitmap,
+        (bitmap.width * factor).roundToInt().coerceAtLeast(1),
+        (bitmap.height * factor).roundToInt().coerceAtLeast(1),
+        true,
+    )
+
+    private fun deskew(bitmap: Bitmap): Bitmap {
+        val longest = maxOf(bitmap.width, bitmap.height)
+        val small = resized(bitmap, minOf(1f, 384f / longest))
+        val angle = try {
+            LabelPixels.deskewAngle(
+                LabelPixels.threshold(grayscale(small), small.width, small.height), small.width, small.height,
+            )
+        } finally {
+            if (small !== bitmap) small.recycle()
+        }
+        val scale = (1500f / longest).coerceIn(0f, 2f).let { if (it in 1f..1.25f) 1f else it }
+        val scaled = resized(bitmap, scale)
+        if (angle == 0f) return scaled
+
+        try {
+            val rotate = Matrix().apply { setRotate(angle) }
+            val bounds = RectF(0f, 0f, scaled.width.toFloat(), scaled.height.toFloat())
+            rotate.mapRect(bounds)
+            rotate.postTranslate(-bounds.left, -bounds.top)
+            return createBitmap(ceil(bounds.width()).toInt(), ceil(bounds.height()).toInt()).apply {
+                val canvas = Canvas(this)
+                canvas.drawColor(Color.WHITE)
+                canvas.drawBitmap(scaled, rotate, Paint(Paint.FILTER_BITMAP_FLAG))
+            }
+        } finally {
+            if (scaled !== bitmap) scaled.recycle()
         }
     }
 
@@ -69,20 +199,8 @@ internal fun ImageProxy.scanBitmap(): Bitmap {
         try {
             val targetWidth = (visible.width * TARGET_WIDTH).toInt().coerceAtLeast(1)
             val targetHeight = (visible.height * TARGET_HEIGHT).toInt().coerceAtLeast(1)
-            val result = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-            val contrast = 1.25f
-            val offset = 128f * (1f - contrast)
-            val matrix = ColorMatrix().apply {
-                setSaturation(0f)
-                postConcat(ColorMatrix(floatArrayOf(
-                    contrast, 0f, 0f, 0f, offset,
-                    0f, contrast, 0f, 0f, offset,
-                    0f, 0f, contrast, 0f, offset,
-                    0f, 0f, 0f, 1f, 0f,
-                )))
-            }
-            val paint = Paint().apply { colorFilter = ColorMatrixColorFilter(matrix) }
-            Canvas(result).drawBitmap(visible, (targetWidth - visible.width) / 2f, (targetHeight - visible.height) / 2f, paint)
+            val result = createBitmap(targetWidth, targetHeight)
+            Canvas(result).drawBitmap(visible, (targetWidth - visible.width) / 2f, (targetHeight - visible.height) / 2f, null)
             return result
         } finally {
             if (visible !== raw) visible.recycle()
