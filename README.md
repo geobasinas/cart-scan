@@ -20,7 +20,12 @@ Use Java 17 and install Android SDK Platform 35 and Build Tools 35.0.0. Point
 
 The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. The bundled
 [Tesseract models](https://github.com/tesseract-ocr/tessdata_fast/tree/87416418657359cb625c412a48b6e1d6d41c29bd)
-are distributed under Apache License 2.0.
+are distributed under Apache License 2.0. For difficult labels, Cart Scan can
+also run PaddleOCR offline, using the official
+[PP-OCRv5 mobile detector](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/tree/e6f4fa85f00e168c862bc462aebca69eef9b3d3d)
+and [Greek mobile recognizer](https://huggingface.co/PaddlePaddle/el_PP-OCRv5_mobile_rec_onnx/tree/8152b89d2ee0e1d4c92decab75fe75e5e3d836b6),
+also licensed under Apache 2.0. The two neural models total 12.6 MB before
+compression and are included in the APK; no separate download is needed.
 
 ## Signed GitHub releases
 

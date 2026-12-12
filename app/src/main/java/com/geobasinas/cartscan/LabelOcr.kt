@@ -19,38 +19,65 @@ internal const val TARGET_HEIGHT = 0.32f
 
 internal object LabelOcr {
     fun recognize(context: Context, bitmap: Bitmap): ParsedLabel {
+        val prepared = deskew(bitmap)
+        try {
+            val tesseract = runCatching { recognizeTesseract(context, prepared) }
+            val primary = tesseract.getOrNull()
+            if (primary != null && OcrSelection.isComplete(primary)) return primary
+            val neural = try {
+                val parsed = LabelParser.parse(PaddleOcrEngine.readText(context, prepared))
+                if (primary?.priceCents != null && parsed.priceCents != null && parsed.priceCents != primary.priceCents) {
+                    val neutral = Bitmap.createBitmap(
+                        grayscale(prepared, neutralInk = true).apply {
+                            for (i in indices) this[i] = Color.rgb(this[i], this[i], this[i])
+                        },
+                        prepared.width, prepared.height, Bitmap.Config.ARGB_8888,
+                    )
+                    try {
+                        LabelParser.parse(PaddleOcrEngine.readText(context, neutral))
+                    } finally {
+                        neutral.recycle()
+                    }
+                } else parsed
+            } catch (_: Exception) {
+                return tesseract.getOrThrow()
+            } catch (_: LinkageError) {
+                return tesseract.getOrThrow()
+            }
+            return OcrSelection.choose(primary, neural)
+        } finally {
+            if (prepared !== bitmap) prepared.recycle()
+        }
+    }
+
+    private fun recognizeTesseract(context: Context, prepared: Bitmap): ParsedLabel {
         prepareModels(context)
         val tess = TessBaseAPI()
         try {
             check(tess.init(context.filesDir.absolutePath, "ell+eng", TessBaseAPI.OEM_LSTM_ONLY)) {
                 "Could not initialize OCR"
             }
-            val prepared = deskew(bitmap)
-            try {
-                val gray = LabelPixels.sharpen(grayscale(prepared), prepared.width, prepared.height)
-                val primary = read(tess, prepared, LabelPixels.threshold(gray, prepared.width, prepared.height),
-                    TessBaseAPI.PageSegMode.PSM_AUTO)
-                if (primary.priceCents != null && primary.name.isNotBlank()) return primary
+            val gray = LabelPixels.sharpen(grayscale(prepared), prepared.width, prepared.height)
+            val primary = read(tess, prepared, LabelPixels.threshold(gray, prepared.width, prepared.height),
+                TessBaseAPI.PageSegMode.PSM_AUTO)
+            if (primary.priceCents != null && primary.name.isNotBlank()) return primary
 
-                val contrast = IntArray(gray.size) { i -> ((gray[i] - 128) * 5 / 4 + 128).coerceIn(0, 255) }
-                val fallback = read(tess, prepared, contrast, TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT)
-                if (fallback.priceCents != null && fallback.name.isNotBlank()) return fallback
+            val contrast = IntArray(gray.size) { i -> ((gray[i] - 128) * 5 / 4 + 128).coerceIn(0, 255) }
+            val fallback = read(tess, prepared, contrast, TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT)
+            if (fallback.priceCents != null && fallback.name.isNotBlank()) return fallback
 
-                if (primary.priceCents == null && fallback.priceCents == null) {
-                    val amount = readPriceRegion(tess, prepared)
-                    if (amount != null) {
-                        val upper = readNameRegion(tess, prepared)
-                        return ParsedLabel(upper.ifBlank { primary.name.ifBlank { fallback.name } }, amount)
-                    }
+            if (primary.priceCents == null && fallback.priceCents == null) {
+                val amount = readPriceRegion(tess, prepared)
+                if (amount != null) {
+                    val upper = readNameRegion(tess, prepared)
+                    return ParsedLabel(upper.ifBlank { primary.name.ifBlank { fallback.name } }, amount)
                 }
-                return when {
-                    primary.priceCents != null -> primary
-                    fallback.priceCents != null -> fallback
-                    primary.name.isNotBlank() -> primary
-                    else -> fallback
-                }
-            } finally {
-                if (prepared !== bitmap) prepared.recycle()
+            }
+            return when {
+                primary.priceCents != null -> primary
+                fallback.priceCents != null -> fallback
+                primary.name.isNotBlank() -> primary
+                else -> fallback
             }
         } finally {
             tess.recycle()

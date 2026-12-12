@@ -1,2 +1,3 @@
 -keep class com.googlecode.tesseract.** { *; }
 -keep class com.googlecode.leptonica.** { *; }
+-keep class ai.onnxruntime.** { *; }

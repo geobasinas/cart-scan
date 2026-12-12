@@ -29,6 +29,7 @@ android {
     }
 
     buildFeatures { compose = true }
+    packaging { jniLibs.useLegacyPackaging = true }
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
@@ -67,6 +68,7 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.4.2")
     implementation("androidx.camera:camera-view:1.4.2")
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
