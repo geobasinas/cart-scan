@@ -18,7 +18,7 @@ private const val MAX_PENDING_SCANS = 8
 
 internal class ScanQueue<T>(
     scope: CoroutineScope,
-    private val recognize: (T) -> ParsedLabel,
+    private val recognize: suspend (T) -> ParsedLabel,
     private val dispose: (T) -> Unit,
     onResult: (ParsedLabel?) -> CartItem,
     worker: CoroutineDispatcher = Dispatchers.Default,

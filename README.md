@@ -1,8 +1,8 @@
 # Cart Scan
 
 Scan supermarket shelf labels back-to-back while the app reads them in the
-background and adds them to a running cart. The app reads Greek and English on-device and does
-not need internet access. You can also add items manually, edit or delete them,
+background and adds them to a running cart. By default, the app reads Greek
+and English on-device without internet access. You can also add items manually, edit or delete them,
 and change quantities. The cart is saved on the device between visits.
 
 Place a single label inside the camera frame, including the product name and
@@ -12,6 +12,15 @@ blurry, or damaged text. If no price could be read, tap the item's
 **Tap to fix price** badge to fill it in. An unpriced scan does not increase
 the cart total. Pending scans are held in memory and are not restored if
 the app is closed.
+
+## Optional Groq cleanup
+
+Open **Settings**, enable **Groq AI Cleanup**, and paste your own Groq API key.
+The default model is `qwen/qwen3.8-27b`. When enabled, the app sends the OCR
+text from each readable scan to Groq (not the photo) and uses the structured
+name and price before adding the item. A missing price is flagged for review.
+If Groq is unavailable or the response is invalid, the on-device result is
+used. Groq access and quotas depend on your account.
 
 ## Build locally
 

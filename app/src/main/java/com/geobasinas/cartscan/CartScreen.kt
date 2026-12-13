@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -67,6 +68,7 @@ internal fun CartScreen(
     onQuantity: (String, Int) -> Unit,
     onDelete: (String) -> Unit,
     onClear: () -> Unit,
+    onSettings: () -> Unit,
 ) {
     var confirmClear by rememberSaveable { mutableStateOf(false) }
     Scaffold(
@@ -75,6 +77,7 @@ internal fun CartScreen(
                 title = { Text("Cart Scan") },
                 actions = {
                     TextButton(onClick = { confirmClear = true }, enabled = items.isNotEmpty()) { Text("Clear cart") }
+                    IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Settings") }
                 },
             )
         },

@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val cart by viewModels<CartViewModel>()
@@ -60,15 +62,36 @@ internal class CartViewModel(application: Application) : AndroidViewModel(applic
     )
     var items by mutableStateOf(repository.items)
         private set
+    var groqSettings by mutableStateOf(
+        GroqSettings(
+            enabled = preferences.getBoolean("groq_enabled", false),
+            apiKey = preferences.getString("groq_key", "").orEmpty(),
+            model = preferences.getString("groq_model", DEFAULT_GROQ_MODEL) ?: DEFAULT_GROQ_MODEL,
+        ),
+    )
+        private set
+    private val cleaner = GroqLabelCleaner()
     private val scans = ScanQueue<Bitmap>(
         scope = viewModelScope,
-        recognize = { LabelOcr.recognize(application, it) },
+        recognize = {
+            val reading = LabelOcr.recognize(application, it)
+            withContext(Dispatchers.IO) { cleaner.clean(reading, groqSettings) }
+        },
         dispose = Bitmap::recycle,
         onResult = { repository.addScan(it).also { items = repository.items } },
     )
     val scanStatus = scans.status
 
     fun enqueueScan(bitmap: Bitmap): Boolean = scans.enqueue(bitmap)
+
+    fun saveGroqSettings(settings: GroqSettings) {
+        preferences.edit()
+            .putBoolean("groq_enabled", settings.enabled)
+            .putString("groq_key", settings.apiKey)
+            .putString("groq_model", settings.model)
+            .apply()
+        groqSettings = settings
+    }
 
     val totalCents: Long get() = repository.totalCents
     val totalQuantity: Long get() = repository.totalQuantity
@@ -90,6 +113,7 @@ private fun CartScanApp(cart: CartViewModel) {
     var scanner by rememberSaveable { mutableStateOf(false) }
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     val scans by cart.scanStatus.collectAsStateWithLifecycle()
 
     BackHandler(scanner) { scanner = false }
@@ -112,6 +136,15 @@ private fun CartScanApp(cart: CartViewModel) {
             onQuantity = cart::changeQuantity,
             onDelete = cart::delete,
             onClear = cart::clear,
+            onSettings = { showSettings = true },
+        )
+    }
+
+    if (showSettings) {
+        GroqSettingsDialog(
+            settings = cart.groqSettings,
+            onDismiss = { showSettings = false },
+            onSave = { cart.saveGroqSettings(it); showSettings = false },
         )
     }
 

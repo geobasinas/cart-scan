@@ -18,14 +18,19 @@ internal const val TARGET_WIDTH = 0.86f
 internal const val TARGET_HEIGHT = 0.32f
 
 internal object LabelOcr {
-    fun recognize(context: Context, bitmap: Bitmap): ParsedLabel {
+    fun recognize(context: Context, bitmap: Bitmap): LabelReading {
+        val transcripts = mutableListOf<String>()
+        return LabelReading(recognizeLocal(context, bitmap, transcripts), transcripts)
+    }
+
+    private fun recognizeLocal(context: Context, bitmap: Bitmap, transcripts: MutableList<String>): ParsedLabel {
         val prepared = deskew(bitmap)
         try {
-            val tesseract = runCatching { recognizeTesseract(context, prepared) }
+            val tesseract = runCatching { recognizeTesseract(context, prepared, transcripts) }
             val primary = tesseract.getOrNull()
             if (primary != null && OcrSelection.isComplete(primary)) return primary
             val neural = try {
-                val parsed = LabelParser.parse(PaddleOcrEngine.readText(context, prepared))
+                val parsed = LabelParser.parse(PaddleOcrEngine.readText(context, prepared).also(transcripts::add))
                 if (primary?.priceCents != null && parsed.priceCents != null && parsed.priceCents != primary.priceCents) {
                     val neutral = Bitmap.createBitmap(
                         grayscale(prepared, neutralInk = true).apply {
@@ -34,7 +39,7 @@ internal object LabelOcr {
                         prepared.width, prepared.height, Bitmap.Config.ARGB_8888,
                     )
                     try {
-                        LabelParser.parse(PaddleOcrEngine.readText(context, neutral))
+                        LabelParser.parse(PaddleOcrEngine.readText(context, neutral).also(transcripts::add))
                     } finally {
                         neutral.recycle()
                     }
@@ -50,7 +55,7 @@ internal object LabelOcr {
         }
     }
 
-    private fun recognizeTesseract(context: Context, prepared: Bitmap): ParsedLabel {
+    private fun recognizeTesseract(context: Context, prepared: Bitmap, transcripts: MutableList<String>): ParsedLabel {
         prepareModels(context)
         val tess = TessBaseAPI()
         try {
@@ -59,17 +64,17 @@ internal object LabelOcr {
             }
             val gray = LabelPixels.sharpen(grayscale(prepared), prepared.width, prepared.height)
             val primary = read(tess, prepared, LabelPixels.threshold(gray, prepared.width, prepared.height),
-                TessBaseAPI.PageSegMode.PSM_AUTO)
+                TessBaseAPI.PageSegMode.PSM_AUTO, transcripts)
             if (primary.priceCents != null && primary.name.isNotBlank()) return primary
 
             val contrast = IntArray(gray.size) { i -> ((gray[i] - 128) * 5 / 4 + 128).coerceIn(0, 255) }
-            val fallback = read(tess, prepared, contrast, TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT)
+            val fallback = read(tess, prepared, contrast, TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT, transcripts)
             if (fallback.priceCents != null && fallback.name.isNotBlank()) return fallback
 
             if (primary.priceCents == null && fallback.priceCents == null) {
-                val amount = readPriceRegion(tess, prepared)
+                val amount = readPriceRegion(tess, prepared, transcripts)
                 if (amount != null) {
-                    val upper = readNameRegion(tess, prepared)
+                    val upper = readNameRegion(tess, prepared, transcripts)
                     return ParsedLabel(upper.ifBlank { primary.name.ifBlank { fallback.name } }, amount)
                 }
             }
@@ -84,25 +89,27 @@ internal object LabelOcr {
         }
     }
 
-    private fun read(tess: TessBaseAPI, source: Bitmap, gray: IntArray, pageMode: Int): ParsedLabel {
+    private fun read(
+        tess: TessBaseAPI, source: Bitmap, gray: IntArray, pageMode: Int, transcripts: MutableList<String>,
+    ): ParsedLabel {
         val pixels = IntArray(gray.size) { Color.rgb(gray[it], gray[it], gray[it]) }
         val bitmap = Bitmap.createBitmap(pixels, source.width, source.height, Bitmap.Config.ARGB_8888)
         try {
             tess.setPageSegMode(pageMode)
             tess.setImage(bitmap)
-            return LabelParser.parse(tess.getUTF8Text().orEmpty())
+            return LabelParser.parse(tess.getUTF8Text().orEmpty().also(transcripts::add))
         } finally {
             bitmap.recycle()
         }
     }
 
-    private fun readPriceRegion(tess: TessBaseAPI, prepared: Bitmap): Int? {
+    private fun readPriceRegion(tess: TessBaseAPI, prepared: Bitmap, transcripts: MutableList<String>): Int? {
         val left = prepared.width / 3
         val top = prepared.height * 11 / 20
         val region = crop(prepared, left, top, prepared.width * 8 / 15, prepared.height / 5)
         try {
             val neutral = grayscale(region, neutralInk = true)
-            val sparse = read(tess, region, neutral, TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT)
+            val sparse = read(tess, region, neutral, TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT, transcripts)
             if (sparse.priceCents != null) return sparse.priceCents
 
             val fullMask = LabelPixels.threshold(grayscale(prepared, neutralInk = true), prepared.width, prepared.height)
@@ -111,16 +118,16 @@ internal object LabelOcr {
                 val start = (top + y) * prepared.width + left
                 fullMask.copyInto(mask, y * region.width, start, start + region.width)
             }
-            return read(tess, region, mask, TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK).priceCents
+            return read(tess, region, mask, TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK, transcripts).priceCents
         } finally {
             region.recycle()
         }
     }
 
-    private fun readNameRegion(tess: TessBaseAPI, prepared: Bitmap): String {
+    private fun readNameRegion(tess: TessBaseAPI, prepared: Bitmap, transcripts: MutableList<String>): String {
         val region = crop(prepared, prepared.width / 6, prepared.height / 4, prepared.width * 7 / 10, prepared.height / 4)
         try {
-            return read(tess, region, grayscale(region, neutralInk = true), TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK).name
+            return read(tess, region, grayscale(region, neutralInk = true), TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK, transcripts).name
         } finally {
             region.recycle()
         }
