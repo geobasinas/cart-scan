@@ -1,13 +1,17 @@
 # Cart Scan
 
-Scan a supermarket shelf label, check the recognized name and euro price, and
-add it to a running cart. The app reads Greek and English on-device and does
+Scan supermarket shelf labels back-to-back while the app reads them in the
+background and adds them to a running cart. The app reads Greek and English on-device and does
 not need internet access. You can also add items manually, edit or delete them,
 and change quantities. The cart is saved on the device between visits.
 
 Place a single label inside the camera frame, including the product name and
-total item price. Use the flashlight if needed. Always check the result before
-adding it: shelf labels vary and OCR can misread small, blurry, or damaged text.
+total item price. Use the flashlight if needed. You can return to the cart
+while scans finish. Check the results in the cart: OCR can misread small,
+blurry, or damaged text. If no price could be read, tap the item's
+**Tap to fix price** badge to fill it in. An unpriced scan does not increase
+the cart total. Pending scans are held in memory and are not restored if
+the app is closed.
 
 ## Build locally
 

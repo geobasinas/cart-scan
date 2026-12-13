@@ -7,7 +7,13 @@ import java.util.UUID
 internal const val MAX_QUANTITY = 999
 internal const val MAX_PRICE_CENTS = 999_999_999
 
-internal data class CartItem(val id: String, val name: String, val priceCents: Int, val quantity: Int) {
+internal data class CartItem(
+    val id: String,
+    val name: String,
+    val priceCents: Int,
+    val quantity: Int,
+    val needsReview: Boolean = false,
+) {
     val subtotal: Long get() = priceCents.toLong() * quantity
 }
 
@@ -23,36 +29,54 @@ internal class CartRepository(
 
     fun add(name: String, cents: Int, quantity: Int) {
         if (!isValid(name, cents, quantity)) return
+        addItem(name, cents, quantity, needsReview = false, merge = true)
+    }
+
+    fun addScan(label: ParsedLabel?): CartItem {
+        val cents = label?.priceCents?.takeIf { it in 0..MAX_PRICE_CENTS }
+        val name = label?.name.orEmpty()
+        return addItem(
+            name.ifBlank { "Unrecognized item" }, cents ?: 0, 1,
+            needsReview = cents == null, merge = cents != null && name.isNotBlank(),
+        )
+    }
+
+    private fun addItem(name: String, cents: Int, quantity: Int, needsReview: Boolean, merge: Boolean): CartItem {
         val cleanName = name.trim()
-        val existing = items.firstOrNull { it.name.equals(cleanName, ignoreCase = true) && it.priceCents == cents }
-        if (existing == null) {
-            save(items + CartItem(UUID.randomUUID().toString(), cleanName, cents, quantity))
+        val existing = if (merge) items.firstOrNull {
+            !it.needsReview && it.name.equals(cleanName, ignoreCase = true) && it.priceCents == cents
+        } else null
+        return if (existing == null) {
+            CartItem(UUID.randomUUID().toString(), cleanName, cents, quantity, needsReview).also { save(items + it) }
         } else {
-            update(existing.id, existing.name, cents, (existing.quantity + quantity).coerceAtMost(MAX_QUANTITY))
+            existing.copy(quantity = (existing.quantity + quantity).coerceAtMost(MAX_QUANTITY)).also(::replace)
         }
     }
 
     fun update(id: String, name: String, cents: Int, quantity: Int) {
         if (!isValid(name, cents, quantity)) return
-        save(items.map { if (it.id == id) it.copy(name = name.trim(), priceCents = cents, quantity = quantity) else it })
+        val item = items.firstOrNull { it.id == id } ?: return
+        replace(item.copy(name = name.trim(), priceCents = cents, quantity = quantity, needsReview = false))
     }
 
     fun changeQuantity(id: String, delta: Int) {
         val item = items.firstOrNull { it.id == id } ?: return
         val quantity = (item.quantity.toLong() + delta).coerceIn(1L, MAX_QUANTITY.toLong()).toInt()
-        update(id, item.name, item.priceCents, quantity)
+        replace(item.copy(quantity = quantity))
     }
 
     fun delete(id: String) = save(items.filterNot { it.id == id })
 
     fun clear() = save(emptyList())
 
+    private fun replace(item: CartItem) = save(items.map { if (it.id == item.id) item else it })
+
     private fun save(newItems: List<CartItem>) {
         if (newItems == items) return
         val json = JSONArray()
         newItems.forEach { item ->
             json.put(JSONObject().put("id", item.id).put("name", item.name)
-                .put("priceCents", item.priceCents).put("quantity", item.quantity))
+                .put("priceCents", item.priceCents).put("quantity", item.quantity).put("needsReview", item.needsReview))
         }
         write(json.toString())
         items = newItems
@@ -71,7 +95,7 @@ internal class CartRepository(
             ) {
                 null
             } else {
-                CartItem(id, name, cents.toInt(), quantity.toInt())
+                CartItem(id, name, cents.toInt(), quantity.toInt(), value.optBoolean("needsReview"))
             }
         }.distinctBy { it.id }
     }

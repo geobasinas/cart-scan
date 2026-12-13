@@ -2,6 +2,7 @@ package com.geobasinas.cartscan
 
 import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -19,6 +20,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 
 class MainActivity : ComponentActivity() {
     private val cart by viewModels<CartViewModel>()
@@ -57,6 +60,15 @@ internal class CartViewModel(application: Application) : AndroidViewModel(applic
     )
     var items by mutableStateOf(repository.items)
         private set
+    private val scans = ScanQueue<Bitmap>(
+        scope = viewModelScope,
+        recognize = { LabelOcr.recognize(application, it) },
+        dispose = Bitmap::recycle,
+        onResult = { repository.addScan(it).also { items = repository.items } },
+    )
+    val scanStatus = scans.status
+
+    fun enqueueScan(bitmap: Bitmap): Boolean = scans.enqueue(bitmap)
 
     val totalCents: Long get() = repository.totalCents
     val totalQuantity: Long get() = repository.totalQuantity
@@ -78,21 +90,22 @@ private fun CartScanApp(cart: CartViewModel) {
     var scanner by rememberSaveable { mutableStateOf(false) }
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
-    var scanName by rememberSaveable { mutableStateOf("") }
-    var scanPrice by rememberSaveable { mutableStateOf<Int?>(null) }
+    val scans by cart.scanStatus.collectAsStateWithLifecycle()
 
-    BackHandler(scanner && editor == null) { scanner = false }
+    BackHandler(scanner) { scanner = false }
     if (scanner) {
-        ScannerScreen(onBack = { scanner = false }, onResult = {
-            scanName = it.name
-            scanPrice = it.priceCents
-            editor = "scan"
-        })
+        ScannerScreen(
+            onBack = { scanner = false },
+            onCapture = cart::enqueueScan,
+            scans = scans,
+            totalQuantity = cart.totalQuantity,
+        )
     } else {
         CartScreen(
             items = cart.items,
             totalCents = cart.totalCents,
             totalQuantity = cart.totalQuantity,
+            pendingScans = scans.pending,
             onScan = { scanner = true },
             onManual = { editor = "manual" },
             onEdit = { editId = it.id; editor = "edit" },
@@ -106,15 +119,10 @@ private fun CartScanApp(cart: CartViewModel) {
     if (mode != null) {
         val item = cart.items.firstOrNull { it.id == editId }.takeIf { mode == "edit" }
         ItemEditor(
-            title = when (mode) {
-                "scan" -> "Review scanned label"
-                "edit" -> "Edit item"
-                else -> "Add item manually"
-            },
-            scanned = mode == "scan",
+            title = if (mode == "edit") "Edit item" else "Add item manually",
             editing = mode == "edit",
-            initialName = item?.name ?: if (mode == "scan") scanName else "",
-            initialPrice = item?.priceCents ?: if (mode == "scan") scanPrice else null,
+            initialName = item?.name.orEmpty(),
+            initialPrice = item?.takeUnless { it.needsReview }?.priceCents,
             initialQuantity = item?.quantity ?: 1,
             onDismiss = { editor = null; editId = null },
             onSave = { name, price, quantity ->

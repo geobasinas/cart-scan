@@ -60,6 +60,7 @@ internal fun CartScreen(
     items: List<CartItem>,
     totalCents: Long,
     totalQuantity: Long,
+    pendingScans: Int,
     onScan: () -> Unit,
     onManual: () -> Unit,
     onEdit: (CartItem) -> Unit,
@@ -113,6 +114,19 @@ internal fun CartScreen(
                     Text("Manual")
                 }
             }
+            if (pendingScans > 0) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Text(
+                        if (pendingScans == 1) "Processing 1 scan…" else "Processing $pendingScans scans…",
+                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
             if (items.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 28.dp).padding(bottom = 76.dp), contentAlignment = Alignment.Center) {
                     Column(
@@ -141,7 +155,10 @@ internal fun CartScreen(
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("Clear cart?") },
-            text = { Text("All items and quantities will be removed.") },
+            text = {
+                Text(if (pendingScans > 0) "Current items will be removed. Pending scans will still be added."
+                else "All items and quantities will be removed.")
+            },
             confirmButton = { TextButton(onClick = { onClear(); confirmClear = false }) { Text("Clear cart") } },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
         )
@@ -158,13 +175,19 @@ private fun CartRow(item: CartItem, onEdit: () -> Unit, onQuantity: (Int) -> Uni
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(item.name, style = MaterialTheme.typography.titleMedium)
-                    Text("${formatEuros(item.priceCents.toLong())} each", style = MaterialTheme.typography.bodySmall)
+                    if (item.needsReview) {
+                        Text("Tap to fix price", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                    } else {
+                        Text("${formatEuros(item.priceCents.toLong())} each", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 IconButton(onClick = onDelete) { Icon(Icons.Filled.DeleteOutline, "Delete ${item.name}") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 QuantityStepper(item.quantity, item.name, onQuantity)
-                Text(formatEuros(item.subtotal), modifier = Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.titleMedium)
+                if (!item.needsReview) {
+                    Text(formatEuros(item.subtotal), modifier = Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.titleMedium)
+                }
             }
         }
     }
@@ -186,7 +209,6 @@ private fun QuantityStepper(quantity: Int, itemName: String, onChange: (Int) -> 
 @Composable
 internal fun ItemEditor(
     title: String,
-    scanned: Boolean,
     editing: Boolean,
     initialName: String,
     initialPrice: Int?,
@@ -204,7 +226,6 @@ internal fun ItemEditor(
         title = { Text(title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (scanned) Text("Check the name and price before adding this item.")
                 OutlinedTextField(
                     name, { name = it }, label = { Text("Item name") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
                 )
@@ -229,7 +250,7 @@ internal fun ItemEditor(
             ) { Text(if (editing) "Save changes" else "Add to Cart") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(if (scanned) "Retake" else "Cancel") }
+            TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
 }
