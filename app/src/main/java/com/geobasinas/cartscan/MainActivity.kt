@@ -19,11 +19,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.core.graphics.scale
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     private val cart by viewModels<CartViewModel>()
@@ -67,6 +71,7 @@ internal class CartViewModel(application: Application) : AndroidViewModel(applic
             enabled = preferences.getBoolean("groq_enabled", false),
             apiKey = preferences.getString("groq_key", "").orEmpty(),
             model = preferences.getString("groq_model", DEFAULT_GROQ_MODEL) ?: DEFAULT_GROQ_MODEL,
+            sendPhoto = preferences.getBoolean("groq_send_photo", false),
         ),
     )
         private set
@@ -74,8 +79,16 @@ internal class CartViewModel(application: Application) : AndroidViewModel(applic
     private val scans = ScanQueue<Bitmap>(
         scope = viewModelScope,
         recognize = {
-            val reading = LabelOcr.recognize(application, it)
-            withContext(Dispatchers.IO) { cleaner.clean(reading, groqSettings) }
+            val reading = try {
+                LabelOcr.recognize(application, it)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                LabelReading(ParsedLabel("", null), emptyList())
+            } catch (_: LinkageError) {
+                LabelReading(ParsedLabel("", null), emptyList())
+            }
+            withContext(Dispatchers.IO) { cleaner.clean(reading, groqSettings, it::groqJpeg) }
         },
         dispose = Bitmap::recycle,
         onResult = { repository.addScan(it).also { items = repository.items } },
@@ -89,6 +102,7 @@ internal class CartViewModel(application: Application) : AndroidViewModel(applic
             .putBoolean("groq_enabled", settings.enabled)
             .putString("groq_key", settings.apiKey)
             .putString("groq_model", settings.model)
+            .putBoolean("groq_send_photo", settings.sendPhoto)
             .apply()
         groqSettings = settings
     }
@@ -105,6 +119,20 @@ internal class CartViewModel(application: Application) : AndroidViewModel(applic
     private inline fun change(operation: CartRepository.() -> Unit) {
         repository.operation()
         items = repository.items
+    }
+}
+
+private fun Bitmap.groqJpeg(): ByteArray? {
+    val longest = maxOf(width, height)
+    val image = if (longest <= 1024) this else {
+        val factor = 1024f / longest
+        scale((width * factor).roundToInt().coerceAtLeast(1), (height * factor).roundToInt().coerceAtLeast(1))
+    }
+    return try {
+        val bytes = ByteArrayOutputStream()
+        if (image.compress(Bitmap.CompressFormat.JPEG, 80, bytes)) bytes.toByteArray() else null
+    } finally {
+        if (image !== this) image.recycle()
     }
 }
 

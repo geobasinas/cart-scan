@@ -16,9 +16,11 @@ the app is closed.
 ## Optional Groq cleanup
 
 Open **Settings**, enable **Groq AI Cleanup**, and paste your own Groq API key.
-The default model is `qwen/qwen3.8-27b`. When enabled, the app sends the OCR
-text from each readable scan to Groq (not the photo) and uses the structured
-name and price before adding the item. A missing price is flagged for review.
+The default model is `qwen/qwen3.8-27b`. Enable **Send cropped label photo** to
+have Groq read the photo directly, with local OCR text as a hint even when it's
+wrong or empty. Photo sharing is off by default; otherwise Groq receives only
+OCR text. The app uses the structured name and price before adding the item.
+A missing price is flagged for review.
 If Groq is unavailable or the response is invalid, the on-device result is
 used. Groq access and quotas depend on your account.
 

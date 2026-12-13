@@ -47,6 +47,45 @@ class GroqLabelCleanerTest {
         )
     }
 
+    @Test fun photoModeSendsJpegAndOcrHintsInTheSameStrictRequest() {
+        val cleaner = GroqLabelCleaner { _, payload ->
+            val messages = payload.getJSONArray("messages")
+            assertTrue(messages.getJSONObject(0).getString("content").contains("primary evidence"))
+            val parts = messages.getJSONObject(1).getJSONArray("content")
+            assertEquals("text", parts.getJSONObject(0).getString("type"))
+            assertEquals(JSONArray(reading.transcripts).toString(), parts.getJSONObject(0).getString("text"))
+            val image = parts.getJSONObject(1)
+            assertEquals("image_url", image.getString("type"))
+            assertEquals("data:image/jpeg;base64,/9j/2Q==", image.getJSONObject("image_url").getString("url"))
+            assertTrue(payload.getJSONObject("response_format").getJSONObject("json_schema").getBoolean("strict"))
+            reply("""{"name":"","price":1.99}""")
+        }
+        val photo = byteArrayOf(-1, -40, -1, -39)
+        assertEquals(ParsedLabel("", 199), cleaner.clean(reading, photoEnabled) { photo })
+    }
+
+    @Test fun photoCanBeReadWhenLocalOcrProducesNothing() {
+        val cleaner = GroqLabelCleaner { _, payload ->
+            val userParts = payload.getJSONArray("messages").getJSONObject(1).getJSONArray("content")
+            assertEquals("[]", userParts.getJSONObject(0).getString("text"))
+            assertEquals("image_url", userParts.getJSONObject(1).getString("type"))
+            reply("""{"name":"ΓΑΛΑ","price":1.99}""")
+        }
+        val unreadable = LabelReading(ParsedLabel("", null), emptyList())
+        assertEquals(ParsedLabel("ΓΑΛΑ", 199), cleaner.clean(unreadable, photoEnabled) { byteArrayOf(1) })
+    }
+
+    @Test fun photoIsNotEncodedWithoutPermissionAndLocalResultSurvivesEncodingFailure() {
+        val cleaner = GroqLabelCleaner { _, payload ->
+            assertTrue(payload.getJSONArray("messages").getJSONObject(1).get("content") is String)
+            reply("""{"name":"ΓΑΛΑ","price":1.99}""")
+        }
+        val mustNotEncode = { throw AssertionError("Unexpected photo encoding") }
+        assertEquals(ParsedLabel("ΓΑΛΑ", 199), cleaner.clean(reading, enabled, mustNotEncode))
+        assertEquals(reading.local, cleaner.clean(reading, GroqSettings(sendPhoto = true), mustNotEncode))
+        assertEquals(reading.local, cleaner.clean(reading, photoEnabled) { error("Encoding failed") })
+    }
+
     @Test fun nullPriceIsKeptForReviewInsteadOfUsingTheUncertainLocalPrice() {
         val cleaner = GroqLabelCleaner { _, _ -> reply("""{"name":"ΓΑΛΑ","price":null}""") }
         assertEquals(ParsedLabel("ΓΑΛΑ", null), cleaner.clean(reading, enabled))
@@ -79,4 +118,6 @@ class GroqLabelCleanerTest {
     private fun reply(content: String, finish: String = "stop"): String =
         JSONObject().put("choices", JSONArray().put(JSONObject().put("finish_reason", finish)
             .put("message", JSONObject().put("content", content)))).toString()
+
+    private val photoEnabled = GroqSettings(enabled = true, apiKey = enabled.apiKey, sendPhoto = true)
 }

@@ -31,6 +31,7 @@ internal fun GroqSettingsDialog(settings: GroqSettings, onDismiss: () -> Unit, o
     var enabled by remember { mutableStateOf(settings.enabled) }
     var apiKey by remember { mutableStateOf(settings.apiKey) }
     var model by remember { mutableStateOf(settings.model) }
+    var sendPhoto by remember { mutableStateOf(settings.sendPhoto) }
     var visible by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -50,7 +51,21 @@ internal fun GroqSettingsDialog(settings: GroqSettings, onDismiss: () -> Unit, o
                         modifier = Modifier.semantics { contentDescription = "Groq AI Cleanup" },
                     )
                 }
-                Text("When enabled, each scan’s OCR text (not the photo) is sent to Groq before it appears in your cart. If Groq can’t respond, the app uses on-device results.")
+                Text("When cleanup is on, scans are processed by Groq before they appear in your cart. If Groq can’t respond, the app uses on-device results.")
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Send cropped label photo", Modifier.weight(1f))
+                    Switch(
+                        checked = sendPhoto,
+                        onCheckedChange = { sendPhoto = it },
+                        enabled = enabled,
+                        modifier = Modifier.semantics { contentDescription = "Send cropped label photo" },
+                    )
+                }
+                Text("With photo sharing on, Groq receives the label inside the camera frame and uses OCR text only as a hint. Otherwise only OCR text is sent.")
                 OutlinedTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
@@ -68,7 +83,7 @@ internal fun GroqSettingsDialog(settings: GroqSettings, onDismiss: () -> Unit, o
                     label = { Text("Model ID") },
                     placeholder = { Text(DEFAULT_GROQ_MODEL) },
                     modifier = Modifier.fillMaxWidth(),
-                    supportingText = { Text("The model must support strict Structured Outputs.") },
+                    supportingText = { Text("The model must support strict Structured Outputs and, for photos, image input.") },
                     singleLine = true,
                 )
             }
@@ -76,7 +91,7 @@ internal fun GroqSettingsDialog(settings: GroqSettings, onDismiss: () -> Unit, o
         confirmButton = {
             TextButton(
                 enabled = !enabled || apiKey.isNotBlank(),
-                onClick = { onSave(GroqSettings(enabled, apiKey.trim(), model.trim().ifEmpty { DEFAULT_GROQ_MODEL })) },
+                onClick = { onSave(GroqSettings(enabled, apiKey.trim(), model.trim().ifEmpty { DEFAULT_GROQ_MODEL }, sendPhoto)) },
             ) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
